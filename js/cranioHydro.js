@@ -740,33 +740,83 @@ export function renderWhoOfcSvg({ sex = 'boy', ageMonths = 6, ofcCm = 45.5, seri
   `;
 }
 
+function numOr(val, fallback) {
+  if (val === '' || val === null || val === undefined) return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 export function computePediatricNeuroEmergencyDosing({ weightKg = 7.8, ageMonths = 6 }) {
-  const w = Math.max(1.5, Math.min(120, Number(weightKg) || 7.8));
-  const ageM = Math.max(0, Number(ageMonths) || 0);
+  const rawW = numOr(weightKg, 7.8);
+  const weightClamped = rawW < 0.4 || rawW > 120;
+  const w = Math.max(0.4, Math.min(120, rawW));
+  const ageM = Math.max(0, numOr(ageMonths, 0));
+  const isPretermNeonate = w < 2.0;
+
+  const fmtVol = (v) => (w < 2.0 ? Number(v.toFixed(1)) : Math.round(v));
 
   // 3% Hypertonic Saline: 2-5 mL/kg IV bolus (max 250 mL)
-  const htsMinMl = Math.min(250, Math.round(w * 2));
-  const htsMaxMl = Math.min(250, Math.round(w * 5));
+  const htsMinMl = Math.min(250, fmtVol(w * 2));
+  const htsMaxMl = Math.min(250, fmtVol(w * 5));
 
   // 20% Mannitol: 0.25-1.0 g/kg IV (max 100 g); 20% = 0.2 g/mL
-  const manMinG = Number(Math.min(100, w * 0.25).toFixed(1));
-  const manMaxG = Number(Math.min(100, w * 1.0).toFixed(1));
-  const manMinMl = Math.round(manMinG / 0.2);
-  const manMaxMl = Math.round(manMaxG / 0.2);
+  const manMinG = Number(Math.min(100, w * 0.25).toFixed(2));
+  const manMaxG = Number(Math.min(100, w * 1.0).toFixed(2));
+  const manMinMl = fmtVol(manMinG / 0.2);
+  const manMaxMl = fmtVol(manMaxG / 0.2);
 
   // Levetiracetam IV Load: 20-60 mg/kg (ESETT status dose 60 mg/kg, max 4500 mg)
   const levProphMg = Math.min(3000, Math.round(w * 20));
   const levStatusMg = Math.min(4500, Math.round(w * 60));
 
   // Estimated Circulating Blood Volume (EBV) & 10% Craniosynostosis Transfusion Threshold
-  const ebvFactor = ageM < 1 ? 85 : ageM <= 12 ? 80 : 75;
+  // Preterm neonates (<2 kg): ~90 mL/kg; Term neonate (<1 mo): ~85 mL/kg; Infant: 80 mL/kg; Child: 75 mL/kg
+  const ebvFactor = isPretermNeonate ? 90 : ageM < 1 ? 85 : ageM <= 12 ? 80 : 75;
   const ebvMl = Math.round(w * ebvFactor);
-  const tenPctAlertMl = Math.round(ebvMl * 0.1);
-  const prbcBolusMinMl = Math.round(w * 10);
-  const prbcBolusMaxMl = Math.round(w * 15);
+  const tenPctAlertMl = fmtVol(ebvMl * 0.1);
+  const prbcBolusMinMl = fmtVol(w * 10);
+  const prbcBolusMaxMl = fmtVol(w * 15);
+
+  const rows = [];
+  if (isPretermNeonate || weightClamped) {
+    rows.push({
+      agent: 'NICU / PRETERM WEIGHT GUARDRAIL',
+      rule: weightClamped ? `Input ${rawW} kg clamped to valid range (0.4–120 kg)` : `Preterm / ELBW Weight (${w.toFixed(2)} kg)`,
+      calc: `${w.toFixed(2)} kg active`,
+      guardrail: 'MANDATORY NICU PHARMACIST DOUBLE-CHECK: Verify osmotherapy & blood-product syringe pump volumes for neonates < 2.0 kg (EBV 90 mL/kg).'
+    });
+  }
+  rows.push(
+    {
+      agent: '3% Hypertonic Saline (Acute ICP)',
+      rule: '2–5 mL/kg IV over 10–20 min (cap 250 mL)',
+      calc: `${htsMinMl}–${htsMaxMl} mL`,
+      guardrail: 'Verify serum Na+ < 160 mEq/L; avoid rapid overcorrection in chronic hyponatremia.'
+    },
+    {
+      agent: '20% Mannitol (Osmotic Herniation)',
+      rule: '0.25–1.0 g/kg IV (1.25–5 mL/kg; cap 100 g)',
+      calc: `${manMinG}–${manMaxG} g (${manMinMl}–${manMaxMl} mL)`,
+      guardrail: 'Maintain euvolemia & MAP; monitor urine output and serum osmolality < 320 mOsm/kg.'
+    },
+    {
+      agent: 'Levetiracetam IV Load',
+      rule: '20 mg/kg prophylaxis · 60 mg/kg status (cap 4500 mg)',
+      calc: `${levProphMg} mg / ${levStatusMg} mg`,
+      guardrail: 'Infuse over 10–15 min; non-sedating seizure protection in TBI & craniofacial OR.'
+    },
+    {
+      agent: `Estimated Blood Volume (${ebvFactor} mL/kg)`,
+      rule: `10% acute blood loss alert · PRBC 10–15 mL/kg`,
+      calc: `EBV ${ebvMl} mL · 10% = ${tenPctAlertMl} mL`,
+      guardrail: `Craniosynostosis OR alert at >= ${tenPctAlertMl} mL EBL; type & crossmatch PRBC ${prbcBolusMinMl}–${prbcBolusMaxMl} mL.`
+    }
+  );
 
   return {
     weightKg: w,
+    weightClamped,
+    isPretermNeonate,
     ageMonths: ageM,
     ebvFactor,
     ebvMl,
@@ -775,31 +825,6 @@ export function computePediatricNeuroEmergencyDosing({ weightKg = 7.8, ageMonths
     htsRange: `${htsMinMl}–${htsMaxMl} mL`,
     mannitolRange: `${manMinG}–${manMaxG} g (${manMinMl}–${manMaxMl} mL of 20%)`,
     levetiracetamRange: `${levProphMg} mg (20 mg/kg) / ${levStatusMg} mg (60 mg/kg ESETT)`,
-    rows: [
-      {
-        agent: '3% Hypertonic Saline (Acute ICP)',
-        rule: '2–5 mL/kg IV over 10–20 min (cap 250 mL)',
-        calc: `${htsMinMl}–${htsMaxMl} mL`,
-        guardrail: 'Verify serum Na+ < 160 mEq/L; avoid rapid overcorrection in chronic hyponatremia.'
-      },
-      {
-        agent: '20% Mannitol (Osmotic Herniation)',
-        rule: '0.25–1.0 g/kg IV (1.25–5 mL/kg; cap 100 g)',
-        calc: `${manMinG}–${manMaxG} g (${manMinMl}–${manMaxMl} mL)`,
-        guardrail: 'Maintain euvolemia & MAP; monitor urine output and serum osmolality < 320 mOsm/kg.'
-      },
-      {
-        agent: 'Levetiracetam IV Load',
-        rule: '20 mg/kg prophylaxis · 60 mg/kg status (cap 4500 mg)',
-        calc: `${levProphMg} mg / ${levStatusMg} mg`,
-        guardrail: 'Infuse over 10–15 min; non-sedating seizure protection in TBI & craniofacial OR.'
-      },
-      {
-        agent: `Estimated Blood Volume (${ebvFactor} mL/kg)`,
-        rule: `10% acute blood loss alert · PRBC 10–15 mL/kg`,
-        calc: `EBV ${ebvMl} mL · 10% = ${tenPctAlertMl} mL`,
-        guardrail: `Craniosynostosis OR alert at >= ${tenPctAlertMl} mL EBL; type & crossmatch PRBC ${prbcBolusMinMl}–${prbcBolusMaxMl} mL.`
-      }
-    ]
+    rows
   };
 }

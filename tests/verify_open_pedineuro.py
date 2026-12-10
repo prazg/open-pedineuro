@@ -640,6 +640,16 @@ def main() -> int:
         "Printable report wiring incomplete",
     )
 
+    check(
+        "Math.max(1.5, Math.min(120" not in cranio_src
+        and "Math.max(0.4, Math.min(120" in cranio_src
+        and "NICU / PRETERM WEIGHT GUARDRAIL" in cranio_src
+        and "Math.max(0.4, Math.min(120" in spina_src
+        and 'min="0.4"' in html_txt,
+        "Preterm neonatal weight support (0.4-120 kg) & mandatory <2.0 kg NICU pharmacist guardrail verified",
+        "Preterm neonatal weight clamp regression (<1.5 kg clamped upward)",
+    )
+
     print("\n" + "=" * 78)
     if failures:
         print(f"VERIFICATION FAILED: {len(failures)} check(s) failed, {passed} passed.")

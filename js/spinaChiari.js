@@ -490,6 +490,12 @@ export function evaluateTetheredCordChecklist(flags) {
   };
 }
 
+function numOr(val, fallback) {
+  if (val === '' || val === null || val === undefined) return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 export function computeCicRenalPassport({
   ageMonths = 6,
   weightKg = 7.8,
@@ -498,14 +504,14 @@ export function computeCicRenalPassport({
   antichol = 'none',
   latexFreeConfirmed = true
 }) {
-  const ageM = Math.max(0, Number(ageMonths) || 0);
+  const ageM = Math.max(0, numOr(ageMonths, 0));
   const ageY = ageM / 12;
-  const w = Math.max(1.5, Number(weightKg) || 7.8);
-  const dlpp = Math.max(5, Number(dlppCmH2o) || 28);
-  const pvr = Math.max(0, Number(pvrMl) || 0);
+  const w = Math.max(0.4, Math.min(120, numOr(weightKg, 7.8)));
+  const dlpp = Math.max(5, numOr(dlppCmH2o, 28));
+  const pvr = Math.max(0, numOr(pvrMl, 0));
 
-  // Koff formula >= 2 yr: (Age_yr + 2) * 30 mL; Infant < 2 yr: ~7 mL/kg (or 30 + 2.5*ageMo)
-  const expectedCapacityMl = ageM < 24 ? Math.round(Math.max(30, w * 7)) : Math.round((ageY + 2) * 30);
+  // Koff formula >= 2 yr: (Age_yr + 2) * 30 mL; Infant < 2 yr: ~7 mL/kg (neonatal floor 10 mL)
+  const expectedCapacityMl = ageM < 24 ? Math.round(Math.max(w < 4 ? 10 : 30, w * 7)) : Math.round((ageY + 2) * 30);
 
   let catheterFr = '6–8 Fr Hydrophilic (Latex-Free)';
   if (ageM >= 144) catheterFr = '12–14 Fr Hydrophilic (Latex-Free)';
